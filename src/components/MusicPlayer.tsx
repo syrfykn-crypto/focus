@@ -146,7 +146,8 @@ export function MusicPlayer() {
               width="100%"
               height="100%"
               style={{ minHeight: '352px', border: 'none' }}
-              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+              allow="autoplay; clipboard-write; fullscreen; picture-in-picture"
+              sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
               loading="lazy"
             />
           </div>
