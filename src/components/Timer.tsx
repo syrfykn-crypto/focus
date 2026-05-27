@@ -1,338 +1,423 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
+import {
+  IconCloud,
+  IconMusic,
+  Sparkle,
+  Star,
+  Bunny,
+  FloatingIsland,
+  Teacup,
+  Rainbow,
+} from './pixels'
 
-type TimerMode = 'focus' | 'shortBreak' | 'longBreak'
+type Mode = 'focus' | 'short' | 'long'
 
-const TIMER_CONFIGS: Record<TimerMode, { duration: number; label: string; emoji: string; message: string }> = {
-  focus: { duration: 25 * 60, label: 'Focus Session', emoji: '🎯', message: 'Great work! Time for a break.' },
-  shortBreak: { duration: 5 * 60, label: 'Short Break', emoji: '☕', message: 'Break is over! Ready to focus?' },
-  longBreak: { duration: 15 * 60, label: 'Long Break', emoji: '🌿', message: 'Long break done! Let\'s get back to work.' },
+const DURATIONS: Record<Mode, number> = {
+  focus: 25 * 60,
+  short: 5 * 60,
+  long: 15 * 60,
 }
 
-function playAlarmSound() {
-  const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)()
+const LABELS: Record<Mode, string> = {
+  focus: 'focus session',
+  short: 'short break',
+  long: 'long break',
+}
 
-  const playTone = (frequency: number, startTime: number, duration: number) => {
-    const oscillator = audioContext.createOscillator()
-    const gainNode = audioContext.createGain()
-
-    oscillator.connect(gainNode)
-    gainNode.connect(audioContext.destination)
-
-    oscillator.frequency.value = frequency
-    oscillator.type = 'sine'
-
-    gainNode.gain.setValueAtTime(0, startTime)
-    gainNode.gain.linearRampToValueAtTime(0.3, startTime + 0.05)
-    gainNode.gain.linearRampToValueAtTime(0, startTime + duration)
-
-    oscillator.start(startTime)
-    oscillator.stop(startTime + duration)
+function playChime() {
+  try {
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext
+    const ctx = new Ctx()
+    const tone = (freq: number, start: number, len: number, gain = 0.18) => {
+      const osc = ctx.createOscillator()
+      const g = ctx.createGain()
+      osc.connect(g)
+      g.connect(ctx.destination)
+      osc.frequency.value = freq
+      osc.type = 'triangle'
+      g.gain.setValueAtTime(0, start)
+      g.gain.linearRampToValueAtTime(gain, start + 0.04)
+      g.gain.exponentialRampToValueAtTime(0.0001, start + len)
+      osc.start(start)
+      osc.stop(start + len)
+    }
+    const t = ctx.currentTime
+    tone(659.25, t, 0.5, 0.18)
+    tone(783.99, t + 0.18, 0.6, 0.16)
+    tone(1046.5, t + 0.42, 0.8, 0.14)
+  } catch {
+    /* ignore */
   }
-
-  const now = audioContext.currentTime
-  playTone(880, now, 0.15)
-  playTone(880, now + 0.2, 0.15)
-  playTone(1100, now + 0.5, 0.3)
 }
 
-export function Timer() {
-  const [mode, setMode] = useState<TimerMode>('focus')
-  const [timeLeft, setTimeLeft] = useState(TIMER_CONFIGS.focus.duration)
-  const [isRunning, setIsRunning] = useState(false)
-  const [sessions, setSessions] = useState(0)
-  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>('default')
-  const [showCompletedModal, setShowCompletedModal] = useState(false)
-  const hasNotifiedRef = useRef(false)
+interface Props {
+  onFocusComplete: () => void
+  todaySessions: number
+}
 
-  const config = TIMER_CONFIGS[mode]
+export function Timer({ onFocusComplete, todaySessions }: Props) {
+  const [mode, setMode] = useState<Mode>('focus')
+  const [timeLeft, setTimeLeft] = useState<number>(DURATIONS.focus)
+  const [running, setRunning] = useState(false)
+  const [showComplete, setShowComplete] = useState(false)
+  const [permission, setPermission] = useState<NotificationPermission>('default')
+  const notifiedRef = useRef(false)
+
+  const duration = DURATIONS[mode]
+  const progress = (duration - timeLeft) / duration
 
   useEffect(() => {
     if ('Notification' in window) {
-      setNotificationPermission(Notification.permission)
+      setPermission(Notification.permission)
     }
   }, [])
 
-  const requestNotificationPermission = async () => {
-    if ('Notification' in window) {
-      const permission = await Notification.requestPermission()
-      setNotificationPermission(permission)
+  const requestPermission = useCallback(async () => {
+    if ('Notification' in window && Notification.permission === 'default') {
+      const p = await Notification.requestPermission()
+      setPermission(p)
     }
-  }
+  }, [])
 
-  const sendNotification = useCallback((title: string, body: string) => {
-    playAlarmSound()
-
+  const handleComplete = useCallback(() => {
+    if (notifiedRef.current) return
+    notifiedRef.current = true
+    playChime()
+    if (mode === 'focus') onFocusComplete()
     if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, {
-        body,
-        icon: '🎯',
-        badge: '🎯',
-        tag: 'focusflow-timer',
-        requireInteraction: true,
-      })
+      try {
+        new Notification('focusflow', {
+          body:
+            mode === 'focus'
+              ? 'session done — a flower bloomed.'
+              : 'rest over. back to the garden.',
+          tag: 'focusflow-timer',
+        })
+      } catch {
+        /* ignore */
+      }
     }
-
-    setShowCompletedModal(true)
-  }, [])
-
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60)
-    const secs = seconds % 60
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
-  }
-
-  const progress = ((config.duration - timeLeft) / config.duration) * 100
-
-  const handleModeChange = useCallback((newMode: TimerMode) => {
-    setMode(newMode)
-    setTimeLeft(TIMER_CONFIGS[newMode].duration)
-    setIsRunning(false)
-    hasNotifiedRef.current = false
-    setShowCompletedModal(false)
-  }, [])
-
-  const toggleTimer = () => {
-    if (!isRunning && notificationPermission === 'default') {
-      requestNotificationPermission()
-    }
-    setIsRunning(!isRunning)
-    hasNotifiedRef.current = false
-  }
-
-  const resetTimer = () => {
-    setTimeLeft(config.duration)
-    setIsRunning(false)
-    hasNotifiedRef.current = false
-    setShowCompletedModal(false)
-  }
+    setShowComplete(true)
+  }, [mode, onFocusComplete])
 
   useEffect(() => {
-    if (!isRunning) return
-
-    const interval = setInterval(() => {
+    if (!running) return
+    const id = window.setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
-          setIsRunning(false)
-          if (!hasNotifiedRef.current) {
-            hasNotifiedRef.current = true
-            if (mode === 'focus') {
-              setSessions((s) => s + 1)
-            }
-            sendNotification(
-              `${config.emoji} ${config.label} Complete!`,
-              config.message
-            )
-          }
+          window.clearInterval(id)
+          setRunning(false)
+          handleComplete()
           return 0
         }
         return prev - 1
       })
     }, 1000)
+    return () => window.clearInterval(id)
+  }, [running, handleComplete])
 
-    return () => clearInterval(interval)
-  }, [isRunning, mode, config, sendNotification])
+  const switchMode = (m: Mode) => {
+    const next: Mode = mode === m && m !== 'focus' ? 'focus' : m
+    setMode(next)
+    setTimeLeft(DURATIONS[next])
+    setRunning(false)
+    notifiedRef.current = false
+    setShowComplete(false)
+  }
 
-  const modeButtons: { mode: TimerMode; label: string }[] = [
-    { mode: 'focus', label: 'Focus' },
-    { mode: 'shortBreak', label: 'Short Break' },
-    { mode: 'longBreak', label: 'Long Break' },
-  ]
+  const toggle = () => {
+    if (timeLeft === 0) {
+      setTimeLeft(duration)
+      notifiedRef.current = false
+    }
+    if (!running) requestPermission()
+    setRunning((r) => !r)
+    notifiedRef.current = false
+    setShowComplete(false)
+  }
+
+  const reset = () => {
+    setTimeLeft(duration)
+    setRunning(false)
+    notifiedRef.current = false
+    setShowComplete(false)
+  }
+
+  const format = (s: number) => {
+    const m = Math.floor(s / 60)
+    const sec = s % 60
+    return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+  }
+
+  // Ring math (compact 160px ring)
+  const RING_RADIUS = 70
+  const RING_STROKE = 5
+  const RING_CIRC = 2 * Math.PI * RING_RADIUS
+  const ringOffset = RING_CIRC * (1 - progress)
 
   return (
-    <div className="glass-card p-6 flex flex-col relative">
-      <AnimatePresence>
-        {showCompletedModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-0 z-50 bg-midnight/90 backdrop-blur-sm rounded-[20px] flex flex-col items-center justify-center p-6"
+    <section className="card p-4 flex flex-col h-full overflow-hidden">
+      <div className="flex items-center justify-between mb-2 shrink-0">
+        <div className="flex items-center gap-2">
+          <IconCloud />
+          <h2 className="caption text-ink">focus time</h2>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label="info"
+            title="info"
+            style={{ width: 28, height: 28 }}
           >
-            <motion.div
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              transition={{ type: 'spring', damping: 15 }}
-              className="text-6xl mb-4"
-            >
-              {mode === 'focus' ? '🎉' : '⏰'}
-            </motion.div>
-            <h3 className="font-display text-xl font-semibold text-text-bright mb-2">
-              {config.label} Complete!
-            </h3>
-            <p className="text-text-muted text-center mb-6">{config.message}</p>
-            <div className="flex gap-3">
-              {mode === 'focus' ? (
-                <>
-                  <motion.button
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => handleModeChange('shortBreak')}
-                    className="btn-primary"
-                  >
-                    Short Break
-                  </motion.button>
-                  <motion.button
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => handleModeChange('longBreak')}
-                    className="btn-secondary"
-                  >
-                    Long Break
-                  </motion.button>
-                </>
-              ) : (
-                <motion.button
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => handleModeChange('focus')}
-                  className="btn-primary"
-                >
-                  Start Focusing
-                </motion.button>
-              )}
-            </div>
-            <button
-              onClick={() => setShowCompletedModal(false)}
-              className="mt-4 text-text-muted text-sm hover:text-text-bright transition-colors"
-            >
-              Dismiss
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <div className="flex items-center gap-3 mb-5">
-        <span className="text-2xl">{config.emoji}</span>
-        <h2 className="font-display text-xl font-semibold text-text-bright">Time Blocking</h2>
-        <div className="ml-auto flex items-center gap-2">
-          {notificationPermission !== 'granted' && (
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={requestNotificationPermission}
-              className="p-2 rounded-lg bg-amber/20 text-amber hover:bg-amber/30 transition-colors"
-              title="Enable notifications"
-            >
-              <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-              </svg>
-            </motion.button>
-          )}
-          {notificationPermission === 'granted' && (
-            <span className="p-2 text-emerald" title="Notifications enabled">
-              <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-              </svg>
-            </span>
-          )}
+            <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="5.5" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M7 5.5 L7 9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              <circle cx="7" cy="3.8" r="0.7" fill="currentColor" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label="sound"
+            title="chime sound"
+            style={{ width: 28, height: 28 }}
+          >
+            <IconMusic />
+          </button>
         </div>
       </div>
+      <div className="dotted-line mb-3 shrink-0" />
 
-      <div className="flex gap-2 p-1 bg-surface rounded-xl mb-6">
-        {modeButtons.map(({ mode: m, label }) => (
-          <motion.button
-            key={m}
-            onClick={() => handleModeChange(m)}
-            className={`flex-1 py-2.5 px-3 rounded-lg text-sm font-medium transition-all ${
-              mode === m
-                ? 'bg-violet text-white shadow-lg shadow-violet-glow'
-                : 'text-text-muted hover:text-text-bright'
-            }`}
-            whileHover={{ scale: mode === m ? 1 : 1.02 }}
-            whileTap={{ scale: 0.98 }}
+      {/* Ring + island */}
+      <div className="relative flex flex-col items-center flex-1 min-h-0 justify-center">
+        {/* Sparkles */}
+        <div className="absolute left-0 top-0 sparkle-pulse">
+          <Sparkle scale={1.3} />
+        </div>
+        <div
+          className="absolute right-1 top-6 sparkle-pulse"
+          style={{ animationDelay: '0.6s' }}
+        >
+          <Sparkle scale={1.1} />
+        </div>
+        <div
+          className="absolute right-4 sparkle-pulse"
+          style={{ bottom: 70, animationDelay: '1.2s' }}
+        >
+          <Sparkle scale={1} />
+        </div>
+
+        {/* Ring */}
+        <div className="relative" style={{ width: 170, height: 170 }}>
+          <svg
+            width="170"
+            height="170"
+            viewBox="0 0 170 170"
+            aria-hidden="true"
+            style={{ overflow: 'visible' }}
           >
-            {label}
-          </motion.button>
-        ))}
-      </div>
-
-      <div className="relative flex-1 flex flex-col items-center justify-center py-4">
-        <div className="relative w-52 h-52 flex items-center justify-center">
-          <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 208 208">
             <circle
-              cx="104"
-              cy="104"
-              r="96"
+              cx="85"
+              cy="85"
+              r={RING_RADIUS}
+              fill="var(--color-card-tint)"
+              stroke="var(--color-sky-soft)"
+              strokeWidth={RING_STROKE * 1.8}
+            />
+            <circle
+              cx="85"
+              cy="85"
+              r={RING_RADIUS}
               fill="none"
-              stroke="var(--color-surface)"
-              strokeWidth="6"
+              stroke="var(--color-card-border)"
+              strokeWidth={RING_STROKE}
             />
             <motion.circle
-              cx="104"
-              cy="104"
-              r="96"
+              cx="85"
+              cy="85"
+              r={RING_RADIUS}
               fill="none"
-              stroke={mode === 'focus' ? 'var(--color-amber)' : 'var(--color-emerald)'}
-              strokeWidth="6"
+              stroke="var(--color-primary)"
+              strokeWidth={RING_STROKE + 1}
               strokeLinecap="round"
-              strokeDasharray={603}
-              initial={{ strokeDashoffset: 603 }}
-              animate={{ strokeDashoffset: 603 - (progress / 100) * 603 }}
-              transition={{ duration: 0.5 }}
-              style={{
-                filter: `drop-shadow(0 0 10px ${mode === 'focus' ? 'var(--color-amber-glow)' : 'rgba(16, 185, 129, 0.3)'})`
-              }}
+              strokeDasharray={RING_CIRC}
+              strokeDashoffset={ringOffset}
+              animate={{ strokeDashoffset: ringOffset }}
+              transition={{ duration: 0.6, ease: 'linear' }}
+              transform="rotate(-90 85 85)"
             />
           </svg>
 
-          <div className="relative z-10 text-center">
-            <motion.div
-              key={timeLeft}
-              initial={{ scale: 1.02, opacity: 0.8 }}
-              animate={{ scale: 1, opacity: 1 }}
-              className={`timer-display ${mode === 'focus' ? 'focus' : 'break'}`}
+          {/* Star at top */}
+          <div
+            className="absolute float-bob"
+            style={{ left: '50%', top: -8, transform: 'translateX(-50%)' }}
+          >
+            <Star scale={1.4} />
+          </div>
+
+          {/* Time + label */}
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <div
+              className="numeral tabular leading-none"
+              style={{ fontSize: '2.5rem' }}
+              aria-live="polite"
+              aria-atomic="true"
             >
-              {formatTime(timeLeft)}
-            </motion.div>
-            <p className="text-text-muted text-sm mt-1">{config.label}</p>
+              {format(timeLeft)}
+            </div>
+            <p className="text-ink-soft text-xs font-body font-semibold mt-1.5 lower tracking-wide">
+              {LABELS[mode]}
+            </p>
+          </div>
+        </div>
+
+        {/* Floating island with bunny */}
+        <div
+          className="relative flex flex-col items-center"
+          style={{ marginTop: -20, zIndex: 1 }}
+        >
+          <div className="relative">
+            <FloatingIsland scale={1.6} width={64} />
+            <div
+              className="absolute float-bob"
+              style={{ left: '50%', top: -22, transform: 'translateX(-50%)' }}
+            >
+              <Bunny scale={1.3} />
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="flex gap-3 justify-center mt-4">
-        <motion.button
-          whileHover={{ scale: 1.05 }}
-          whileTap={{ scale: 0.95 }}
-          onClick={toggleTimer}
-          className="btn-primary flex items-center gap-2 min-w-[120px] justify-center"
+      {/* Start + reset */}
+      <div className="mt-2 flex items-center justify-center gap-2 shrink-0">
+        <button onClick={toggle} className="btn-primary" style={{ padding: '8px 24px' }}>
+          {running
+            ? 'pause'
+            : timeLeft === 0
+              ? 'again'
+              : timeLeft < duration
+                ? 'resume'
+                : 'start'}
+        </button>
+        <button
+          onClick={reset}
+          className="btn-icon"
+          aria-label="reset"
+          title="reset"
+          style={{ width: 34, height: 34 }}
         >
-          {isRunning ? (
-            <>
-              <svg width="18" height="18" fill="currentColor" viewBox="0 0 24 24">
-                <rect x="6" y="4" width="4" height="16" rx="1" />
-                <rect x="14" y="4" width="4" height="16" rx="1" />
-              </svg>
-              Pause
-            </>
-          ) : (
-            <>
-              <svg width="18" height="18" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M8 5.14v14.72a1 1 0 001.5.86l11.58-7.36a1 1 0 000-1.72L9.5 4.28a1 1 0 00-1.5.86z" />
-              </svg>
-              Start
-            </>
-          )}
-        </motion.button>
-
-        <motion.button
-          whileHover={{ scale: 1.05 }}
-          whileTap={{ scale: 0.95 }}
-          onClick={resetTimer}
-          className="btn-secondary flex items-center gap-2"
-        >
-          <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M3 8 A 5 5 0 1 0 5.5 3.5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+            <path
+              d="M3 2 L3 6 L7 6"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
           </svg>
-          Reset
-        </motion.button>
+        </button>
       </div>
 
-      <div className="mt-6 pt-4 border-t border-border text-center">
-        <p className="text-text-muted text-sm">
-          Completed sessions: <span className="text-violet-light font-semibold">{sessions}</span>
-        </p>
+      {/* Break cards row */}
+      <div className="mt-3 grid grid-cols-2 gap-2 shrink-0">
+        <button
+          onClick={() => switchMode('short')}
+          className="card-soft px-2.5 py-2 flex items-center gap-2 hover:border-primary transition-colors text-left"
+          style={
+            mode === 'short'
+              ? { borderColor: 'var(--color-primary)', background: 'var(--color-primary-soft)' }
+              : undefined
+          }
+        >
+          <Teacup scale={1.1} />
+          <div className="min-w-0">
+            <p className="font-display font-bold text-[0.85rem] text-ink lower leading-tight truncate">
+              short break
+            </p>
+            <p className="text-ink-soft text-[0.7rem] font-body font-semibold tabular lower leading-tight">
+              5 min
+            </p>
+          </div>
+        </button>
+        <button
+          onClick={() => switchMode('long')}
+          className="card-soft px-2.5 py-2 flex items-center gap-2 hover:border-primary transition-colors text-left"
+          style={
+            mode === 'long'
+              ? { borderColor: 'var(--color-primary)', background: 'var(--color-primary-soft)' }
+              : undefined
+          }
+        >
+          <Rainbow scale={1.1} />
+          <div className="min-w-0">
+            <p className="font-display font-bold text-[0.85rem] text-ink lower leading-tight truncate">
+              long break
+            </p>
+            <p className="text-ink-soft text-[0.7rem] font-body font-semibold tabular lower leading-tight">
+              15 min
+            </p>
+          </div>
+        </button>
       </div>
-    </div>
+
+      <div className="mt-2 flex items-center justify-between shrink-0">
+        <p className="caption text-ink-faint" style={{ fontSize: '0.58rem' }}>
+          today{' '}
+          <span className="font-display font-bold text-ink text-xs normal-case tracking-normal ml-0.5">
+            {todaySessions}
+          </span>{' '}
+          bloomed
+        </p>
+        {permission !== 'granted' && (
+          <button
+            onClick={requestPermission}
+            className="btn-ghost text-[0.7rem]"
+            style={{ padding: '2px 4px' }}
+          >
+            enable bell
+          </button>
+        )}
+      </div>
+
+      <AnimatePresence>
+        {showComplete && (
+          <motion.div
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className="mt-2 card-mint px-3 py-2 flex items-center gap-2 shrink-0"
+          >
+            <p className="font-display font-semibold text-ink text-xs lower leading-tight flex-1">
+              {mode === 'focus' ? 'a flower bloomed.' : 'rest over. ready?'}
+            </p>
+            <button
+              onClick={() =>
+                switchMode(mode === 'focus' ? 'short' : 'focus')
+              }
+              className="btn-soft text-[0.7rem]"
+              style={{ padding: '4px 10px' }}
+            >
+              {mode === 'focus' ? 'short rest' : 'back to focus'}
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
   )
 }
