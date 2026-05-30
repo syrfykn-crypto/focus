@@ -26,6 +26,16 @@ function computeStreak(garden: Record<string, number>): number {
   let streak = 0
   const cursor = new Date()
   cursor.setHours(0, 0, 0, 0)
+
+  // Today may not have a session yet; the streak is still alive as long
+  // as yesterday counts. Only break when we hit a fully missed day.
+  if ((garden[dateKey(cursor)] ?? 0) === 0) {
+    cursor.setDate(cursor.getDate() - 1)
+    if ((garden[dateKey(cursor)] ?? 0) === 0) {
+      return 0
+    }
+  }
+
   for (let i = 0; i < 365; i++) {
     const k = dateKey(cursor)
     if ((garden[k] ?? 0) > 0) {

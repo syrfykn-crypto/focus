@@ -63,6 +63,7 @@ export function Timer({ onFocusComplete, todaySessions }: Props) {
   const [mode, setMode] = useState<Mode>('focus')
   const [timeLeft, setTimeLeft] = useState<number>(DURATIONS.focus)
   const [running, setRunning] = useState(false)
+  const [endTime, setEndTime] = useState<number | null>(null)
   const [showComplete, setShowComplete] = useState(false)
   const [permission, setPermission] = useState<NotificationPermission>('default')
   const notifiedRef = useRef(false)
@@ -104,38 +105,65 @@ export function Timer({ onFocusComplete, todaySessions }: Props) {
     setShowComplete(true)
   }, [mode, onFocusComplete])
 
+  // Tick effect: compute remaining time from absolute endTime so the timer
+  // stays accurate even when the tab is in the background (browsers throttle
+  // setInterval in inactive tabs, but Date.now() is always correct).
   useEffect(() => {
-    if (!running) return
-    const id = window.setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id)
-          setRunning(false)
-          handleComplete()
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [running, handleComplete])
+    if (!running || endTime === null) return
+
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((endTime - Date.now()) / 1000))
+      setTimeLeft(remaining)
+      if (remaining === 0) {
+        setRunning(false)
+        setEndTime(null)
+        handleComplete()
+      }
+    }
+
+    tick()
+    const id = window.setInterval(tick, 250)
+
+    // Also recompute the moment the tab becomes visible again.
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') tick()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      window.clearInterval(id)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [running, endTime, handleComplete])
 
   const switchMode = (m: Mode) => {
     const next: Mode = mode === m && m !== 'focus' ? 'focus' : m
     setMode(next)
     setTimeLeft(DURATIONS[next])
     setRunning(false)
+    setEndTime(null)
     notifiedRef.current = false
     setShowComplete(false)
   }
 
   const toggle = () => {
-    if (timeLeft === 0) {
-      setTimeLeft(duration)
+    if (running) {
+      setRunning(false)
+      setEndTime(null)
+      setShowComplete(false)
       notifiedRef.current = false
+      return
     }
-    if (!running) requestPermission()
-    setRunning((r) => !r)
+
+    const startFrom = timeLeft === 0 ? duration : timeLeft
+    if (timeLeft === 0) setTimeLeft(duration)
+
+    if ('Notification' in window && Notification.permission === 'default') {
+      requestPermission()
+    }
+
+    setEndTime(Date.now() + startFrom * 1000)
+    setRunning(true)
     notifiedRef.current = false
     setShowComplete(false)
   }
@@ -143,6 +171,7 @@ export function Timer({ onFocusComplete, todaySessions }: Props) {
   const reset = () => {
     setTimeLeft(duration)
     setRunning(false)
+    setEndTime(null)
     notifiedRef.current = false
     setShowComplete(false)
   }
