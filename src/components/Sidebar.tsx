@@ -60,7 +60,7 @@ export function Sidebar({ totalSessions }: Props) {
         a quiet study garden
       </p>
 
-      <nav className="space-y-0.5 mb-3 shrink-0">
+      <nav className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1.5 lg:gap-1 mb-3 shrink-0">
         {NAV_ITEMS.map(({ key, label, Icon }) => {
           const isActive = key === 'today'
           return (

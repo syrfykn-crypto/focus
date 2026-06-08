@@ -108,13 +108,13 @@ function App() {
         className="w-full max-w-[1500px] mx-auto px-3 sm:px-4 lg:px-5 py-3 lg:py-4 relative xl:h-full xl:overflow-hidden"
         style={{ zIndex: 1 }}
       >
-        <div className="flex flex-col xl:flex-row gap-3 xl:gap-4 xl:h-full">
+        <div className="flex flex-col lg:flex-row gap-3 lg:gap-4 xl:h-full">
           {/* Sidebar */}
           <motion.div
             initial={{ opacity: 0, x: -8 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-            className="xl:w-[210px] shrink-0 xl:h-full xl:overflow-y-auto"
+            className="lg:w-[200px] xl:w-[210px] shrink-0 xl:h-full xl:overflow-y-auto"
           >
             <Sidebar totalSessions={total} />
           </motion.div>
